@@ -1,7 +1,7 @@
 import csv
-import json
 import os
-from typing import Any, Optional
+import re
+from typing import Any, Dict, List, Optional
 
 import httpx
 
@@ -10,10 +10,13 @@ from .base import AdapterError, ChatAdapter
 
 DEFAULT_CHATLOG_BASE = "http://127.0.0.1:5030"
 CHATROOM_PATH = "/api/v1/chatroom"
+SESSION_PATH = "/api/v1/session"
+CHATLOG_PATH = "/api/v1/chatlog"
+CSV_FIELDS = ["Name", "Remark", "NickName", "Owner", "UserCount"]
 
 
 class WeChatAdapter(ChatAdapter):
-    """Adapter for WeChat chatlog service."""
+    """Adapter for WeChat chatlog service (fixed CSV schema)."""
 
     app = ChatApp.wechat
 
@@ -22,187 +25,138 @@ class WeChatAdapter(ChatAdapter):
         resolved = (base_url or env_base or DEFAULT_CHATLOG_BASE).rstrip("/")
         self.base_url = resolved or DEFAULT_CHATLOG_BASE
 
-    async def list_chatrooms(self) -> list[ChatRoom]:
-        url = f"{self.base_url}{CHATROOM_PATH}"
+    async def list_chatrooms(self) -> List[ChatRoom]:
+        chatroom_url = f"{self.base_url}{CHATROOM_PATH}"
+        session_url = f"{self.base_url}{SESSION_PATH}"
 
         try:
             async with httpx.AsyncClient(timeout=5.0) as client:
-                response = await client.get(url)
-                response.raise_for_status()
+                chatroom_resp, session_resp = await client.get(chatroom_url), await client.get(
+                    session_url
+                )
+                chatroom_resp.raise_for_status()
+                session_resp.raise_for_status()
         except httpx.HTTPStatusError as exc:
             message = f"WeChat chatlog responded with {exc.response.status_code}"
             raise AdapterError(message, status_code=502) from exc
         except httpx.RequestError as exc:
             raise AdapterError(f"Failed to reach WeChat chatlog service: {exc}") from exc
 
-        items = _parse_chatrooms_response(response)
-        chatrooms: list[ChatRoom] = []
+        records = _parse_csv_response(chatroom_resp.text)
+        session_map = _parse_sessions(session_resp.text)
 
-        for record in items:
-            normalized = self._normalize_record(record)
+        chatrooms: List[ChatRoom] = []
+        for record in records:
+            normalized = _normalize_record(record, session_map)
             if normalized:
                 chatrooms.append(normalized)
 
         return chatrooms
 
-    def _normalize_record(self, record: Any) -> Optional[ChatRoom]:
-        if not isinstance(record, dict):
-            return None
-
-        chat_id = _derive_chat_id(record)
-        if not chat_id:
-            return None
-
-        name = _derive_chat_name(record) or chat_id
-        member_count = _derive_member_count(record)
-
-        return ChatRoom(
-            id=str(chat_id),
-            name=str(name),
-            member_count=member_count,
-            app=self.app,
-        )
-
-
-def _parse_chatrooms_response(response: httpx.Response) -> list[Any]:
-    """Parse chatroom list supporting JSON and CSV responses from chatlog."""
-    content_type = (response.headers.get("content-type") or "").lower()
-
-    # Prefer JSON when explicitly provided
-    if "application/json" in content_type:
+    async def fetch_chatlog(self, params: Dict[str, Any]) -> httpx.Response:
+        """Fetch raw chatlog from chatlog service."""
+        url = f"{self.base_url}{CHATLOG_PATH}"
         try:
-            payload = response.json()
-        except ValueError as exc:
-            raise AdapterError("Invalid JSON from WeChat chatlog service") from exc
-
-        items = _extract_array(payload)
-        if items:
-            return items
-        raise AdapterError("Unexpected JSON structure from WeChat chatlog service")
-
-    text = response.text
-
-    # Try parsing as JSON even if header is missing
-    parsed_json = _maybe_parse_json(text)
-    if parsed_json is not None:
-        items = _extract_array(parsed_json)
-        if items:
-            return items
-
-    csv_records = _parse_csv(text)
-    if csv_records:
-        return csv_records
-
-    raise AdapterError("Unable to parse chatrooms response from WeChat chatlog service")
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.get(url, params=params)
+                response.raise_for_status()
+                return response
+        except httpx.HTTPStatusError as exc:
+            message = f"WeChat chatlog responded with {exc.response.status_code}"
+            raise AdapterError(message, status_code=502) from exc
+        except httpx.RequestError as exc:
+            raise AdapterError(f"Failed to reach WeChat chatlog service: {exc}") from exc
 
 
-def _maybe_parse_json(text: str) -> Optional[Any]:
-    if not text:
-        return None
+def _parse_csv_response(text: str) -> List[Dict[str, str]]:
+    if not text or not text.strip():
+        raise AdapterError("Empty CSV from WeChat chatlog service")
 
-    try:
-        return json.loads(text)
-    except ValueError:
-        return None
-
-
-def _parse_csv(text: str) -> list[dict[str, str]]:
-    if not text:
-        return []
-
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    if len(lines) <= 1:
-        return []
-
+    lines = [line for line in text.splitlines() if line.strip()]
     reader = csv.DictReader(lines)
-    records: list[dict[str, str]] = []
+
+    if reader.fieldnames is None or any(field not in reader.fieldnames for field in CSV_FIELDS):
+        raise AdapterError("Unexpected CSV header from WeChat chatlog service")
+
+    records: List[Dict[str, str]] = []
     for row in reader:
-        # DictReader returns OrderedDict-like; coerce to plain dict with stripped values
-        normalized = {k: (v.strip() if isinstance(v, str) else v) for k, v in row.items()}
-        records.append(normalized)
+        cleaned = {key: (value or "").strip() for key, value in row.items()}
+        if cleaned.get("Name"):
+            records.append(cleaned)
+
     return records
 
 
-def _extract_array(payload: Any) -> list[Any]:
-    """Extract the first array from common chatlog response shapes."""
-    if isinstance(payload, list):
-        return payload
+def _normalize_record(record: Dict[str, Any], session_map: Dict[str, Dict[str, str]]) -> Optional[ChatRoom]:
+    chat_id = record.get("Name")
+    if not chat_id:
+        return None
 
-    if isinstance(payload, dict):
-        data_value = payload.get("data")
-        if isinstance(data_value, list):
-            return data_value
+    name = record.get("Remark") or record.get("NickName") or chat_id
+    member_count = _parse_int(record.get("UserCount"))
+    session = session_map.get(chat_id, {})
+    last_dt = None
+    if session.get("date") and session.get("time"):
+        last_dt = f"{session['date']} {session['time']}"
 
-        for value in payload.values():
-            if isinstance(value, list):
-                return value
-
-    return []
-
-
-def _derive_chat_id(record: dict[str, Any]) -> Optional[str]:
-    candidates = [
-        "talker",
-        "wxid",
-        "username",
-        "userName",
-        "id",
-        "chatroom",
-        "chatRoom",
-        "Name",
-    ]
-
-    for key in candidates:
-        value = record.get(key)
-        if value:
-            return str(value)
-
-    return None
+    return ChatRoom(
+        id=str(chat_id),
+        name=str(name),
+        member_count=member_count,
+        app=ChatApp.wechat,
+        last_datetime=last_dt,
+        last_speaker=session.get("speaker"),
+        last_message=session.get("message"),
+    )
 
 
-def _derive_chat_name(record: dict[str, Any]) -> Optional[str]:
-    candidates = [
-        "displayName",
-        "remark",
-        "nickname",
-        "nickName",
-        "name",
-        "Remark",
-        "NickName",
-    ]
-
-    for key in candidates:
-        value = record.get(key)
-        if value:
-            return str(value)
-
-    return None
+def _parse_int(value: Any) -> Optional[int]:
+    if value is None:
+        return None
+    try:
+        result = int(value)
+        return result if result >= 0 else None
+    except (TypeError, ValueError):
+        return None
 
 
-def _derive_member_count(record: dict[str, Any]) -> Optional[int]:
-    direct_keys = [
-        "memberCount",
-        "member_count",
-        "member_num",
-        "memberNum",
-    ]
+SESSION_HEADER_RE = re.compile(
+    r"^(?P<speaker>.+?)\((?P<talker>[^)]+)\)\s+(?P<date>\d{4}-\d{2}-\d{2})\s+(?P<time>\d{2}:\d{2}:\d{2})$"
+)
 
-    for key in direct_keys:
-        raw = record.get(key)
-        if raw is None:
+
+def _parse_sessions(text: str) -> Dict[str, Dict[str, str]]:
+    """Parse session text; only keep chatrooms (talker contains '@chatroom')."""
+    if not text:
+        return {}
+
+    blocks = [block.strip() for block in re.split(r"\n{2,}", text) if block.strip()]
+    sessions: Dict[str, Dict[str, str]] = {}
+
+    for block in blocks:
+        lines = [line.strip() for line in block.splitlines() if line.strip()]
+        if not lines:
             continue
 
-        try:
-            count = int(raw)
-        except (TypeError, ValueError):
+        header = lines[0]
+        match = SESSION_HEADER_RE.match(header)
+        if not match:
             continue
 
-        if count >= 0:
-            return count
+        talker = match.group("talker")
+        if "@chatroom" not in talker:
+            continue
 
-    for key in ["members", "memberList", "memberlist"]:
-        members = record.get(key)
-        if isinstance(members, list):
-            return len(members)
+        speaker = match.group("speaker").strip()
+        date = match.group("date")
+        time = match.group("time")
+        message = "\n".join(lines[1:]).strip()
 
-    return None
+        sessions[talker] = {
+            "speaker": speaker,
+            "date": date,
+            "time": time,
+            "message": message,
+        }
+
+    return sessions

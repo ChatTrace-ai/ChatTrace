@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
 
 from ..models import ChatApp, ChatRoom
+import httpx
 
 
 class AdapterError(Exception):
@@ -19,4 +20,9 @@ class ChatAdapter(ABC):
     @abstractmethod
     async def list_chatrooms(self) -> list[ChatRoom]:
         """Return normalized chatroom list for the app."""
+        raise NotImplementedError
+
+    @abstractmethod
+    async def fetch_chatlog(self, params: dict) -> httpx.Response:
+        """Fetch raw chatlog from underlying service."""
         raise NotImplementedError

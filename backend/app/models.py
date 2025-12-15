@@ -17,3 +17,6 @@ class ChatRoom(BaseModel):
     name: str
     member_count: Optional[int] = None
     app: ChatApp
+    last_datetime: Optional[str] = None
+    last_speaker: Optional[str] = None
+    last_message: Optional[str] = None

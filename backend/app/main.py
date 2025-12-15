@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .routers import chatrooms_router
+from .api import api_router
 
 app = FastAPI(title="Chat Summary API")
 
@@ -22,7 +22,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(chatrooms_router)
+app.include_router(api_router)
 
 
 @app.get("/api/hello")
