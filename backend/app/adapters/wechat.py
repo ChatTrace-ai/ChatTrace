@@ -1,14 +1,13 @@
 import csv
-import os
 import re
 from typing import Any, Dict, List, Optional
 
 import httpx
 
+from ..config import get_settings
 from ..models import ChatApp, ChatRoom
 from .base import AdapterError, ChatAdapter
 
-DEFAULT_CHATLOG_BASE = "http://127.0.0.1:5030"
 CHATROOM_PATH = "/api/v1/chatroom"
 SESSION_PATH = "/api/v1/session"
 CHATLOG_PATH = "/api/v1/chatlog"
@@ -21,9 +20,9 @@ class WeChatAdapter(ChatAdapter):
     app = ChatApp.wechat
 
     def __init__(self, base_url: Optional[str] = None):
-        env_base = os.getenv("WECHAT_CHATLOG_BASE_URL")
-        resolved = (base_url or env_base or DEFAULT_CHATLOG_BASE).rstrip("/")
-        self.base_url = resolved or DEFAULT_CHATLOG_BASE
+        settings = get_settings()
+        resolved = (base_url or settings.chatlog_base_url).rstrip("/")
+        self.base_url = resolved or settings.chatlog_base_url
 
     async def list_chatrooms(self) -> List[ChatRoom]:
         chatroom_url = f"{self.base_url}{CHATROOM_PATH}"

@@ -1,8 +1,8 @@
-import os
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
 import httpx
+from .config import get_settings
 
 
 @dataclass
@@ -10,7 +10,7 @@ class LLMConfig:
     name: str
     model: str
     base_url: str
-    api_key_env: Optional[str] = None
+    api_key: Optional[str] = None
     api_key_header: str = "Authorization"
     api_key_prefix: str = "Bearer "
 
@@ -25,20 +25,21 @@ class LLMManager:
     """Simple LLM client with preset providers."""
 
     def __init__(self, presets: Optional[Dict[str, LLMConfig]] = None):
-        self.presets = presets or {
-            "kimi": LLMConfig(
-                name="kimi",
-                model="kimi-k2-turbo-preview",
-                base_url="https://api.moonshot.cn/v1/chat/completions",
-                api_key_env="KIMI_API_KEY",
-            ),
-            "deepseek": LLMConfig(
-                name="deepseek",
-                model="deepseek-chat",
-                base_url="https://api.deepseek.com/chat/completions",
-                api_key_env="DEEPSEEK_API_KEY",
-            ),
-        }
+        if presets is not None:
+            self.presets = presets
+        else:
+            settings = get_settings()
+            self.presets = {
+                name: LLMConfig(
+                    name=name,
+                    model=cfg.get("model", name),
+                    base_url=cfg.get("base_url", ""),
+                    api_key=cfg.get("api_key") or None,
+                    api_key_header=cfg.get("api_key_header", "Authorization"),
+                    api_key_prefix=cfg.get("api_key_prefix", "Bearer "),
+                )
+                for name, cfg in settings.llm_presets.items()
+            }
 
     def resolve_config(self, model: str) -> LLMConfig:
         cfg = self.presets.get(model)
@@ -54,7 +55,7 @@ class LLMManager:
         system_prompt: Optional[str] = None,
     ) -> str:
         cfg = self.resolve_config(model)
-        resolved_api_key = api_key or (cfg.api_key_env and os.getenv(cfg.api_key_env))
+        resolved_api_key = api_key or cfg.api_key
         if not cfg.base_url:
             raise LLMError(f"Unknown model: {model}", status_code=400)
         if not resolved_api_key:
