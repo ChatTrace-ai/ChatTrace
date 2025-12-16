@@ -13,6 +13,8 @@ const defaultSettings: Settings = {
   limit: 200,
 }
 
+const PINNED_STORAGE_KEY = 'chat_summary_pinned_chatrooms'
+
 function App() {
   const [chatrooms, setChatrooms] = useState<ChatRoom[]>([])
   const [loadingRooms, setLoadingRooms] = useState(false)
@@ -26,6 +28,20 @@ function App() {
 
   const [settings, setSettings] = useState<Settings>(defaultSettings)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [pinnedIds, setPinnedIds] = useState<Set<string>>(() => {
+    if (typeof window === 'undefined') return new Set()
+    try {
+      const raw = localStorage.getItem(PINNED_STORAGE_KEY)
+      if (!raw) return new Set()
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed)) {
+        return new Set(parsed.filter((item) => typeof item === 'string'))
+      }
+    } catch (e) {
+      // ignore parse errors
+    }
+    return new Set()
+  })
 
   useEffect(() => {
     const load = async () => {
@@ -34,9 +50,6 @@ function App() {
       try {
         const data = await fetchChatrooms()
         setChatrooms(data)
-        if (data.length > 0) {
-          setSelected(data[0])
-        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : '加载群聊失败'
         setRoomsError(msg)
@@ -46,6 +59,56 @@ function App() {
     }
     load()
   }, [])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const list = Array.from(pinnedIds)
+    localStorage.setItem(PINNED_STORAGE_KEY, JSON.stringify(list))
+  }, [pinnedIds])
+
+  const visibleChatrooms = useMemo(() => {
+    const cutoff = new Date()
+    cutoff.setMonth(cutoff.getMonth() - 6)
+
+    return chatrooms.filter((room) => {
+      if (!room.last_datetime) return false
+      const parsed = parseDateTime(room.last_datetime)
+      if (!parsed) return false
+      return parsed >= cutoff
+    })
+  }, [chatrooms])
+
+  const orderedChatrooms = useMemo(() => {
+    const copy = [...visibleChatrooms]
+    const parse = (v: string | null | undefined) => parseDateTime(v)?.getTime() ?? 0
+    copy.sort((a, b) => {
+      const pinnedA = pinnedIds.has(a.id) ? 1 : 0
+      const pinnedB = pinnedIds.has(b.id) ? 1 : 0
+      if (pinnedA !== pinnedB) return pinnedB - pinnedA
+      return parse(b.last_datetime) - parse(a.last_datetime)
+    })
+    return copy
+  }, [visibleChatrooms, pinnedIds])
+
+  useEffect(() => {
+    if (selected && orderedChatrooms.find((r) => r.id === selected.id)) {
+      return
+    }
+    if (orderedChatrooms.length > 0) {
+      setSelected(orderedChatrooms[0])
+    } else {
+      setSelected(null)
+    }
+  }, [orderedChatrooms, selected])
+
+  const togglePin = (id: string) => {
+    setPinnedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
 
   const handleSummarize = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -75,8 +138,6 @@ function App() {
     }
   }
 
-  const sortedChatrooms = useMemo(() => chatrooms, [chatrooms])
-
   return (
     <div className="app-shell">
       <header className="app-header">
@@ -94,11 +155,13 @@ function App() {
       <main className="layout">
         <aside className="sidebar">
           <ChatroomList
-            chatrooms={sortedChatrooms}
+            chatrooms={orderedChatrooms}
             selectedId={selected?.id}
             onSelect={(room) => setSelected(room)}
             loading={loadingRooms}
             error={roomsError}
+            pinnedIds={pinnedIds}
+            onTogglePin={togglePin}
           />
         </aside>
         <section className="content">
@@ -122,3 +185,12 @@ function App() {
 }
 
 export default App
+
+function parseDateTime(value: string | null | undefined): Date | null {
+  if (!value) return null
+  // Normalize "YYYY-MM-DD HH:MM:SS" -> ISO-friendly
+  const normalized = value.replace(' ', 'T')
+  const time = Date.parse(normalized)
+  if (Number.isNaN(time)) return null
+  return new Date(time)
+}
