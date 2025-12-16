@@ -14,7 +14,7 @@ DEFAULT_SYSTEM_PROMPT = (
 
 async def summarize_chat(
     app: ChatApp,
-    talker: str,
+    chatroom_id: str,
     time: Optional[str],
     limit: int,
     model: str,
@@ -26,7 +26,7 @@ async def summarize_chat(
     if adapter is None:
         raise AdapterError(f"Unsupported app: {app}", status_code=400)
 
-    params: Dict[str, Any] = {"talker": talker, "limit": limit}
+    params: Dict[str, Any] = {"talker": chatroom_id, "limit": limit}
     if time:
         params["time"] = time
 
@@ -43,7 +43,7 @@ async def summarize_chat(
     else:
         context = chatlog_resp.text
 
-    messages = [{"role": "user", "content": f"群聊 {talker} 的近期聊天记录：\n{context}"}]
+    messages = [{"role": "user", "content": f"群聊 {chatroom_id} 的近期聊天记录：\n{context}"}]
     prompt = system_prompt or DEFAULT_SYSTEM_PROMPT
 
     manager = llm_manager or LLMManager()
@@ -52,7 +52,7 @@ async def summarize_chat(
     return {
         "summary": summary,
         "model": model,
-        "talker": talker,
+        "chatroom_id": chatroom_id,
         "time": time,
         "limit": limit,
         "system_prompt": prompt,

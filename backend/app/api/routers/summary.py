@@ -11,7 +11,7 @@ from ...models import ChatApp
 
 class SummaryRequest(BaseModel):
     app: ChatApp = Field(default=ChatApp.wechat)
-    talker: str = Field(..., description="Chatroom or talker id")
+    chatroom_id: str = Field(..., description="Chatroom id")
     time: Optional[str] = Field(default=None, description="Time or range, YYYY-MM-DD or range")
     limit: int = Field(default=200, ge=1, le=1000, description="Max records to fetch")
     model: str = Field(..., description="LLM model name (e.g., kimi, deepseek)")
@@ -22,7 +22,7 @@ class SummaryRequest(BaseModel):
 class SummaryResponse(BaseModel):
     summary: str
     model: str
-    talker: str
+    chatroom_id: str
     time: Optional[str]
     limit: int
     system_prompt: str
@@ -36,7 +36,7 @@ async def summary(req: SummaryRequest):
     try:
         result = await summarize_chat(
             app=req.app,
-            talker=req.talker,
+            chatroom_id=req.chatroom_id,
             time=req.time,
             limit=req.limit,
             model=req.model,
