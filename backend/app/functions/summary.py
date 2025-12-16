@@ -15,6 +15,7 @@ DEFAULT_SYSTEM_PROMPT = (
 async def summarize_chat(
     app: ChatApp,
     chatroom_id: str,
+    chatroom_name: Optional[str],
     time: Optional[str],
     limit: int,
     model: str,
@@ -43,7 +44,8 @@ async def summarize_chat(
     else:
         context = chatlog_resp.text
 
-    messages = [{"role": "user", "content": f"群聊 {chatroom_id} 的近期聊天记录：\n{context}"}]
+    display_name = chatroom_name or chatroom_id
+    messages = [{"role": "user", "content": f"群聊 {display_name} 的近期聊天记录：\n{context}"}]
     prompt = system_prompt or DEFAULT_SYSTEM_PROMPT
 
     manager = llm_manager or LLMManager()
@@ -53,6 +55,7 @@ async def summarize_chat(
         "summary": summary,
         "model": model,
         "chatroom_id": chatroom_id,
+        "chatroom_name": chatroom_name,
         "time": time,
         "limit": limit,
         "system_prompt": prompt,
