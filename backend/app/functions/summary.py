@@ -8,7 +8,7 @@ from ..models import ChatApp
 DEFAULT_SYSTEM_PROMPT = (
     "You are a concise assistant that summarizes group chats. "
     "Produce a brief summary highlighting decisions, action items, and key points. "
-    "Respond in Chinese."
+    "Respond in Chinese. Use markdown format for clarity."
 )
 
 

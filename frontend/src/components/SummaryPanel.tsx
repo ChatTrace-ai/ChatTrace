@@ -1,5 +1,6 @@
 import type { FormEvent } from 'react'
 import './SummaryPanel.css'
+import { MarkdownRenderer } from './MarkdownRenderer'
 import type { Settings, SummaryResponse } from '../types'
 
 type Props = {
@@ -58,7 +59,7 @@ export function SummaryPanel({
 
       <div className="summary-result">
         {loading && <p className="muted">正在生成总结...</p>}
-        {!loading && result && <pre>{result.summary}</pre>}
+        {!loading && result && <MarkdownRenderer content={result.summary} />}
         {!loading && !result && <p className="muted">等待开始总结</p>}
       </div>
     </div>
